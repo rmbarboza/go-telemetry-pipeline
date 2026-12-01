@@ -2,7 +2,6 @@ package event
 
 import (
 	"encoding/json"
-	"math"
 	"strings"
 	"testing"
 	"time"
@@ -140,47 +139,12 @@ func TestValidateEvent(t *testing.T) {
 			event:   Event{ID: validID, Timestamp: new(validTs), Key: "a\x00b", Value: new(100.0)},
 			wantErr: true,
 		},
-		{
-			name:    "valid time now",
-			event:   Event{ID: validID, Timestamp: new(validTs), Key: "input_traffic", Value: new(100.0)},
-			wantErr: false,
-		},
-		{
-			name:    "valid time now + 5min",
-			event:   Event{ID: validID, Timestamp: new(uint64(now.Add(5 * time.Minute).Unix())), Key: "input_traffic", Value: new(100.0)},
-			wantErr: false,
-		},
-		{
-			name:    "invalid time now + 5min + 1s",
-			event:   Event{ID: validID, Timestamp: new(uint64(now.Add(5*time.Minute + time.Second).Unix())), Key: "input_traffic", Value: new(100.0)},
-			wantErr: true,
-		},
-		{
-			name:    "valid time now - 7d",
-			event:   Event{ID: validID, Timestamp: new(uint64(now.Add(-7 * 24 * time.Hour).Unix())), Key: "input_traffic", Value: new(100.0)},
-			wantErr: false,
-		},
-		{
-			name:    "invalid time now - 7d - 1s",
-			event:   Event{ID: validID, Timestamp: new(uint64(now.Add(-7*24*time.Hour - time.Second).Unix())), Key: "input_traffic", Value: new(100.0)},
-			wantErr: true,
-		},
-		{
-			name:    "invalid time 0",
-			event:   Event{ID: validID, Timestamp: new(uint64(0)), Key: "input_traffic", Value: new(100.0)},
-			wantErr: true,
-		},
-		{
-			name:    "invalid time max uint64",
-			event:   Event{ID: validID, Timestamp: new(uint64(math.MaxUint64)), Key: "input_traffic", Value: new(100.0)},
-			wantErr: true,
-		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 
-			err := tc.event.Validate(now)
+			err := tc.event.Validate()
 
 			if (err == nil) == tc.wantErr {
 				t.Errorf("Validate() err = %v, wantErr %v", err, tc.wantErr)
