@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -132,4 +133,33 @@ func TestHTTPRouteMetric(t *testing.T) {
 		})
 	}
 
+}
+
+func TestCheckAdmissionWindow(t *testing.T) {
+	type testCase struct {
+		name    string
+		ts      uint64
+		wantErr bool
+	}
+
+	now := time.Date(2026, 10, 13, 0, 0, 0, 0, time.UTC)
+
+	tests := []testCase{
+		{name: "valid time now", ts: uint64(now.Unix()), wantErr: false},
+		{name: "valid time now + 5min", ts: uint64(now.Add(5 * time.Minute).Unix()), wantErr: false},
+		{name: "invalid time now + 5min + 1s", ts: uint64(now.Add(5*time.Minute + time.Second).Unix()), wantErr: true},
+		{name: "valid time now - 7d", ts: uint64(now.Add(-7 * 24 * time.Hour).Unix()), wantErr: false},
+		{name: "invalid time now - 7d - 1s", ts: uint64(now.Add(-7*24*time.Hour - time.Second).Unix()), wantErr: true},
+		{name: "invalid time 0", ts: 0, wantErr: true},
+		{name: "invalid time max uint64", ts: math.MaxUint64, wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkAdmissionWindow(tc.ts, now)
+			if (err == nil) == tc.wantErr {
+				t.Fatalf("checkAdmissionWindow() err = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
 }
