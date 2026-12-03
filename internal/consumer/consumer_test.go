@@ -47,7 +47,7 @@ func TestProcessBatch(t *testing.T) {
 		recs      []*kgo.Record
 		store     *fakeStore
 		want      []*kgo.Record
-		wantCalls int
+		wantStoreCalls int
 		wantErr   bool
 	}
 
@@ -57,14 +57,14 @@ func TestProcessBatch(t *testing.T) {
 			recs:      recs,
 			store:     &fakeStore{inserted: true},
 			want:      recs,
-			wantCalls: len(recs),
+			wantStoreCalls: len(recs),
 		},
 		{
 			name:      "failure on second call",
 			recs:      recs,
 			store:     &fakeStore{inserted: true, failOnCall: 2, err: errors.New("database unavailable")},
 			want:      recs[:1],
-			wantCalls: 2,
+			wantStoreCalls: 2,
 			wantErr:   true,
 		},
 		{
@@ -72,7 +72,7 @@ func TestProcessBatch(t *testing.T) {
 			recs:      recsWithBadJSON,
 			store:     &fakeStore{inserted: true},
 			want:      recsWithBadJSON,
-			wantCalls: 2,
+			wantStoreCalls: 2,
 		},
 	}
 
@@ -97,8 +97,8 @@ func TestProcessBatch(t *testing.T) {
 				}
 			}
 
-			if tc.store.calls != tc.wantCalls {
-				t.Fatalf("InsertEvent was called %d times, want %d", tc.store.calls, tc.wantCalls)
+			if tc.store.calls != tc.wantStoreCalls {
+				t.Fatalf("InsertEvent was called %d times, want %d", tc.store.calls, tc.wantStoreCalls)
 			}
 		})
 	}
