@@ -33,13 +33,13 @@ func ProcessBatch(ctx context.Context, s EventStore, recs []*kgo.Record) ([]*kgo
 		var e event.Event
 		err := json.Unmarshal(r.Value, &e)
 		if err != nil {
-			// TODO: invalid JSON is permanent: log and skip it instead of
-			// failing the batch, with its own test case, before the PR.
-			// A record without timestamp or value makes Store.InsertEvent
-			// panic: decide whether ProcessBatch validates first.
-			return processed, fmt.Errorf("decode record partition %d offset %d: %w", r.Partition, r.Offset, err)
+			slog.Error("skip invalid json in record value", "partition", r.Partition, "offset", r.Offset, "error", err)
+			processed = append(processed, r)
+			continue
 		}
 
+		// TODO: a record without timestamp or value makes Store.InsertEvent
+		// panic: decide whether ProcessBatch validates first.
 		inserted, err := s.InsertEvent(ctx, e)
 		if err != nil {
 			return processed, fmt.Errorf("store record partition %d offset %d: %w", r.Partition, r.Offset, err)

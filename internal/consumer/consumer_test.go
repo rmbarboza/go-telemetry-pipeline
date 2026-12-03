@@ -36,8 +36,15 @@ func TestProcessBatch(t *testing.T) {
 		{Offset: 2, Value: []byte(`{"id": "3", "timestamp": 125, "key": "input_traffic", "value": 300}`)},
 	}
 
+	recsWithBadJSON := []*kgo.Record{
+		{Offset: 0, Value: []byte(`{"id": "1", "timestamp": 123, "key": "input_traffic", "value": 100}`)},
+		{Offset: 1, Value: []byte(`not json`)},
+		{Offset: 2, Value: []byte(`{"id": "3", "timestamp": 125, "key": "input_traffic", "value": 300}`)},
+	}
+
 	type testCase struct {
 		name      string
+		recs      []*kgo.Record
 		store     *fakeStore
 		want      []*kgo.Record
 		wantCalls int
@@ -47,22 +54,31 @@ func TestProcessBatch(t *testing.T) {
 	tests := []testCase{
 		{
 			name:      "all records inserted",
+			recs:      recs,
 			store:     &fakeStore{inserted: true},
 			want:      recs,
 			wantCalls: len(recs),
 		},
 		{
 			name:      "failure on second call",
+			recs:      recs,
 			store:     &fakeStore{inserted: true, failOnCall: 2, err: errors.New("database unavailable")},
 			want:      recs[:1],
 			wantCalls: 2,
 			wantErr:   true,
 		},
+		{
+			name:      "skip record that does not decode",
+			recs:      recsWithBadJSON,
+			store:     &fakeStore{inserted: true},
+			want:      recsWithBadJSON,
+			wantCalls: 2,
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := ProcessBatch(context.Background(), tc.store, recs)
+			got, err := ProcessBatch(context.Background(), tc.store, tc.recs)
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("ProcessBatch error = %v, wantErr %v", err, tc.wantErr)
 			}
