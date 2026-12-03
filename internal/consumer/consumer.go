@@ -38,8 +38,13 @@ func ProcessBatch(ctx context.Context, s EventStore, recs []*kgo.Record) ([]*kgo
 			continue
 		}
 
-		// TODO: a record without timestamp or value makes Store.InsertEvent
-		// panic: decide whether ProcessBatch validates first.
+		err = e.Validate()
+		if err != nil {
+			slog.Error("skip invalid event", "partition", r.Partition, "offset", r.Offset, "id", e.ID, "error", err)
+			processed = append(processed, r)
+			continue
+		}
+
 		inserted, err := s.InsertEvent(ctx, e)
 		if err != nil {
 			return processed, fmt.Errorf("store record partition %d offset %d: %w", r.Partition, r.Offset, err)

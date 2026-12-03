@@ -42,36 +42,49 @@ func TestProcessBatch(t *testing.T) {
 		{Offset: 2, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd03", "timestamp": 125, "key": "input_traffic", "value": 300}`)},
 	}
 
+	recsWithInvalidEvent := []*kgo.Record{
+		{Offset: 0, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd01", "timestamp": 123, "key": "input_traffic", "value": 100}`)},
+		{Offset: 1, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd02", "timestamp": 124, "key": "input_traffic"}`)},
+		{Offset: 2, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd03", "timestamp": 125, "key": "input_traffic", "value": 300}`)},
+	}
+
 	type testCase struct {
-		name      string
-		recs      []*kgo.Record
-		store     *fakeStore
-		want      []*kgo.Record
+		name           string
+		recs           []*kgo.Record
+		store          *fakeStore
+		want           []*kgo.Record
 		wantStoreCalls int
-		wantErr   bool
+		wantErr        bool
 	}
 
 	tests := []testCase{
 		{
-			name:      "all records inserted",
-			recs:      recs,
-			store:     &fakeStore{inserted: true},
-			want:      recs,
+			name:           "all records inserted",
+			recs:           recs,
+			store:          &fakeStore{inserted: true},
+			want:           recs,
 			wantStoreCalls: len(recs),
 		},
 		{
-			name:      "failure on second call",
-			recs:      recs,
-			store:     &fakeStore{inserted: true, failOnCall: 2, err: errors.New("database unavailable")},
-			want:      recs[:1],
+			name:           "failure on second call",
+			recs:           recs,
+			store:          &fakeStore{inserted: true, failOnCall: 2, err: errors.New("database unavailable")},
+			want:           recs[:1],
 			wantStoreCalls: 2,
-			wantErr:   true,
+			wantErr:        true,
 		},
 		{
-			name:      "skip record that does not decode",
-			recs:      recsWithBadJSON,
-			store:     &fakeStore{inserted: true},
-			want:      recsWithBadJSON,
+			name:           "skip record that does not decode",
+			recs:           recsWithBadJSON,
+			store:          &fakeStore{inserted: true},
+			want:           recsWithBadJSON,
+			wantStoreCalls: 2,
+		},
+		{
+			name:           "skip record with invalid event",
+			recs:           recsWithInvalidEvent,
+			store:          &fakeStore{inserted: true},
+			want:           recsWithInvalidEvent,
 			wantStoreCalls: 2,
 		},
 	}
