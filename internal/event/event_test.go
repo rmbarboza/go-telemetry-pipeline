@@ -139,6 +139,21 @@ func TestValidateEvent(t *testing.T) {
 			event:   Event{ID: validID, Timestamp: new(validTs), Key: "a\x00b", Value: new(100.0)},
 			wantErr: true,
 		},
+		{
+			name:    "missing timestamp",
+			event:   Event{ID: validID, Key: "input_traffic", Value: new(100.0)},
+			wantErr: true,
+		},
+		{
+			name:    "empty key",
+			event:   Event{ID: validID, Timestamp: new(validTs), Key: "", Value: new(100.0)},
+			wantErr: true,
+		},
+		{
+			name:    "missing value",
+			event:   Event{ID: validID, Timestamp: new(validTs), Key: "input_traffic"},
+			wantErr: true,
+		},
 	}
 
 	for _, tc := range tests {
