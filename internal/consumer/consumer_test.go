@@ -31,15 +31,15 @@ func (f *fakeStore) InsertEvent(ctx context.Context, e event.Event) (bool, error
 // commit and how many times it calls the store.
 func TestProcessBatch(t *testing.T) {
 	recs := []*kgo.Record{
-		{Offset: 0, Value: []byte(`{"id": "1", "timestamp": 123, "key": "input_traffic", "value": 100}`)},
-		{Offset: 1, Value: []byte(`{"id": "2", "timestamp": 124, "key": "input_traffic", "value": 200}`)},
-		{Offset: 2, Value: []byte(`{"id": "3", "timestamp": 125, "key": "input_traffic", "value": 300}`)},
+		{Offset: 0, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd01", "timestamp": 123, "key": "input_traffic", "value": 100}`)},
+		{Offset: 1, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd02", "timestamp": 124, "key": "input_traffic", "value": 200}`)},
+		{Offset: 2, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd03", "timestamp": 125, "key": "input_traffic", "value": 300}`)},
 	}
 
 	recsWithBadJSON := []*kgo.Record{
-		{Offset: 0, Value: []byte(`{"id": "1", "timestamp": 123, "key": "input_traffic", "value": 100}`)},
+		{Offset: 0, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd01", "timestamp": 123, "key": "input_traffic", "value": 100}`)},
 		{Offset: 1, Value: []byte(`not json`)},
-		{Offset: 2, Value: []byte(`{"id": "3", "timestamp": 125, "key": "input_traffic", "value": 300}`)},
+		{Offset: 2, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd03", "timestamp": 125, "key": "input_traffic", "value": 300}`)},
 	}
 
 	type testCase struct {
