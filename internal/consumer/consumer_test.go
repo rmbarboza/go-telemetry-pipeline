@@ -66,6 +66,13 @@ func TestProcessBatch(t *testing.T) {
 			wantStoreCalls: len(recs),
 		},
 		{
+			name:           "duplicate counts as processed",
+			recs:           recs,
+			store:          &fakeStore{inserted: false},
+			want:           recs,
+			wantStoreCalls: len(recs),
+		},
+		{
 			name:           "failure on second call",
 			recs:           recs,
 			store:          &fakeStore{inserted: true, failOnCall: 2, err: errors.New("database unavailable")},
