@@ -1,0 +1,125 @@
+package consumer
+
+import (
+	"context"
+	"errors"
+	"testing"
+
+	"github.com/rmbarboza/go-telemetry-pipeline/internal/event"
+	"github.com/twmb/franz-go/pkg/kgo"
+)
+
+type fakeStore struct {
+	// Set by the test: what the fake should do.
+	inserted   bool  // returned by calls that do not fail
+	err        error // returned by the failing call
+	failOnCall int   // 1-based number of the call that fails; 0 = never fails
+
+	// Set by the fake: what happened.
+	calls int // number of times InsertEvent was called
+}
+
+func (f *fakeStore) InsertEvent(ctx context.Context, e event.Event) (bool, error) {
+	f.calls++
+	if f.calls == f.failOnCall {
+		return false, f.err
+	}
+	return f.inserted, nil
+}
+
+// TestProcessBatch checks which records ProcessBatch returns for
+// commit and how many times it calls the store.
+func TestProcessBatch(t *testing.T) {
+	recs := []*kgo.Record{
+		{Offset: 0, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd01", "timestamp": 123, "key": "input_traffic", "value": 100}`)},
+		{Offset: 1, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd02", "timestamp": 124, "key": "input_traffic", "value": 200}`)},
+		{Offset: 2, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd03", "timestamp": 125, "key": "input_traffic", "value": 300}`)},
+	}
+
+	recsWithBadJSON := []*kgo.Record{
+		{Offset: 0, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd01", "timestamp": 123, "key": "input_traffic", "value": 100}`)},
+		{Offset: 1, Value: []byte(`not json`)},
+		{Offset: 2, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd03", "timestamp": 125, "key": "input_traffic", "value": 300}`)},
+	}
+
+	recsWithInvalidEvent := []*kgo.Record{
+		{Offset: 0, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd01", "timestamp": 123, "key": "input_traffic", "value": 100}`)},
+		{Offset: 1, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd02", "timestamp": 124, "key": "input_traffic"}`)},
+		{Offset: 2, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd03", "timestamp": 125, "key": "input_traffic", "value": 300}`)},
+	}
+
+	type testCase struct {
+		name           string
+		recs           []*kgo.Record
+		store          *fakeStore
+		want           []*kgo.Record
+		wantStoreCalls int
+		wantErr        bool
+	}
+
+	tests := []testCase{
+		{
+			name:           "all records inserted",
+			recs:           recs,
+			store:          &fakeStore{inserted: true},
+			want:           recs,
+			wantStoreCalls: len(recs),
+		},
+		{
+			name:           "duplicate counts as processed",
+			recs:           recs,
+			store:          &fakeStore{inserted: false},
+			want:           recs,
+			wantStoreCalls: len(recs),
+		},
+		{
+			name:           "failure on second call",
+			recs:           recs,
+			store:          &fakeStore{inserted: true, failOnCall: 2, err: errors.New("database unavailable")},
+			want:           recs[:1],
+			wantStoreCalls: 2,
+			wantErr:        true,
+		},
+		{
+			name:           "skip record that does not decode",
+			recs:           recsWithBadJSON,
+			store:          &fakeStore{inserted: true},
+			want:           recsWithBadJSON,
+			wantStoreCalls: 2,
+		},
+		{
+			name:           "skip record with invalid event",
+			recs:           recsWithInvalidEvent,
+			store:          &fakeStore{inserted: true},
+			want:           recsWithInvalidEvent,
+			wantStoreCalls: 2,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := ProcessBatch(context.Background(), tc.store, tc.recs)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("ProcessBatch error = %v, wantErr %v", err, tc.wantErr)
+			}
+
+			if tc.wantErr && !errors.Is(err, tc.store.err) {
+				t.Fatalf("ProcessBatch error = %v, want it to wrap %v", err, tc.store.err)
+			}
+
+			if len(got) != len(tc.want) {
+				t.Fatalf("ProcessBatch returned %d records, want %d", len(got), len(tc.want))
+			}
+
+			for i := range tc.want {
+				if got[i] != tc.want[i] {
+					t.Errorf("record %d: got offset %d, want offset %d", i, got[i].Offset, tc.want[i].Offset)
+				}
+			}
+
+			if tc.store.calls != tc.wantStoreCalls {
+				t.Fatalf("InsertEvent was called %d times, want %d", tc.store.calls, tc.wantStoreCalls)
+			}
+		})
+	}
+}
