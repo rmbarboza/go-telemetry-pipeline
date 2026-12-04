@@ -113,8 +113,9 @@ timeout gives up before the API answers, so the client gets no status and no
 ## Consumer
 
 `cmd/consumer` reads the topic `events` in the consumer group
-`telemetry-store`. With no committed offset, the group starts at the earliest
-retained offset.
+`telemetry-store` and writes each event to the PostgreSQL database named by
+`TELEMETRY_DATABASE_URL`; it exits with an error when the variable is not set.
+With no committed offset, the group starts at the earliest retained offset.
 
 ### Batches and offsets
 
@@ -171,8 +172,8 @@ One table, `event`, defined in
 |---|---|---|
 | HTTP API | `POST /metrics` validates every ADR 0002 rule, publishes to Kafka and returns `202`, `400`, `405` or `503` with `Retry-After`. Server timeouts as above. Graceful shutdown in `cmd/telemetry`. | Request body size limit (`http.MaxBytesReader`). |
 | Kafka | Idempotent producer (`franz-go`, `acks=all`) publishing to topic `events` with a `nil` record key. Local single broker with replication factor 1 and `min.insync.replicas=1`, which deviates from ADR 0001. | Three-broker cluster matching ADR 0001. |
-| Consumer | `cmd/consumer` with the batch, offset, rebalance and shutdown behaviour above. Processing only logs each record; nothing is inserted. | Insert into PostgreSQL and the record outcomes above (Weeks 7–8). |
-| PostgreSQL | `Store.InsertEvent` with integration tests. Schema applied manually from `migrations/`. Not used by any binary yet. | Wired to the consumer; migration tool (Week 11). |
+| Consumer | `cmd/consumer` with the batch, offset, rebalance and shutdown behaviour above. Inserts new events and skips duplicates, records that do not decode and events that break the event rules, as in [Record outcomes](#record-outcomes). Every database error is fatal: the consumer commits the records processed before the failing one and exits with code 1, so a record the database rejects stops it again on every restart. | Database error classification: SQLSTATE class `22` or `23` skipped, any other error retried with capped backoff (Weeks 7–8). |
+| PostgreSQL | `Store.InsertEvent` with integration tests, called by `cmd/consumer`. Schema applied manually from `migrations/`. | Migration tool (Week 11). |
 | Operations | Local `go run`. CI runs `gofmt`, `go vet` and `go test -race` on pull requests and on pushes to `main`; integration tests are skipped there (no database). | PostgreSQL in CI, Docker Compose, metrics, logs and traces (Weeks 9–11). |
 
 ## Decisions and open questions
