@@ -21,8 +21,9 @@ type EventStore interface {
 
 // ProcessBatch handles recs in order and returns the ones that were
 // stored or skipped, so the caller commits only those (ADR 0004).
-// On the first error it returns the records processed before the
-// failing one, together with the error.
+// Records the database rejects (SQLSTATE class 22 or 23) are skipped.
+// On any other store error it returns the records processed before
+// the failing one, together with the error.
 func ProcessBatch(ctx context.Context, s EventStore, recs []*kgo.Record) ([]*kgo.Record, error) {
 	processed := make([]*kgo.Record, 0, len(recs))
 	for _, r := range recs {
