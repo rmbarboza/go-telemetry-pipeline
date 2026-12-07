@@ -3,8 +3,10 @@ package consumer
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rmbarboza/go-telemetry-pipeline/internal/event"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
@@ -22,7 +24,7 @@ type fakeStore struct {
 func (f *fakeStore) InsertEvent(ctx context.Context, e event.Event) (bool, error) {
 	f.calls++
 	if f.calls == f.failOnCall {
-		return false, f.err
+		return false, fmt.Errorf("InsertEvent %s: %w", e.ID, f.err)
 	}
 	return f.inserted, nil
 }
@@ -79,6 +81,42 @@ func TestProcessBatch(t *testing.T) {
 			want:           recs[:1],
 			wantStoreCalls: 2,
 			wantErr:        true,
+		},
+		{
+			name:           "database error outside classes 22 and 23 is fatal (08006 connection_failure)",
+			recs:           recs,
+			store:          &fakeStore{inserted: true, failOnCall: 2, err: &pgconn.PgError{Code: "08006"}},
+			want:           recs[:1],
+			wantStoreCalls: 2,
+			wantErr:        true,
+		},
+		{
+			name:           "skip record the database rejects (22001 string_data_right_truncation)",
+			recs:           recs,
+			store:          &fakeStore{inserted: true, failOnCall: 2, err: &pgconn.PgError{Code: "22001"}},
+			want:           recs,
+			wantStoreCalls: len(recs),
+		},
+		{
+			name:           "skip record the database rejects (22008 datetime_field_overflow)",
+			recs:           recs,
+			store:          &fakeStore{inserted: true, failOnCall: 2, err: &pgconn.PgError{Code: "22008"}},
+			want:           recs,
+			wantStoreCalls: len(recs),
+		},
+		{
+			name:           "skip record the database rejects (23502 not_null_violation)",
+			recs:           recs,
+			store:          &fakeStore{inserted: true, failOnCall: 2, err: &pgconn.PgError{Code: "23502"}},
+			want:           recs,
+			wantStoreCalls: len(recs),
+		},
+		{
+			name:           "skip record the database rejects (23514 check_violation)",
+			recs:           recs,
+			store:          &fakeStore{inserted: true, failOnCall: 2, err: &pgconn.PgError{Code: "23514"}},
+			want:           recs,
+			wantStoreCalls: len(recs),
 		},
 		{
 			name:           "skip record that does not decode",
