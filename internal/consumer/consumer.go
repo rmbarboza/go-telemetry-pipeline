@@ -3,9 +3,11 @@ package consumer
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rmbarboza/go-telemetry-pipeline/internal/event"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
@@ -47,6 +49,18 @@ func ProcessBatch(ctx context.Context, s EventStore, recs []*kgo.Record) ([]*kgo
 
 		inserted, err := s.InsertEvent(ctx, e)
 		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) {
+				// ADR 0004: SQLSTATE class 22 (data exception) and 23 (integrity
+				// constraint violation) reject the record itself, so a retry cannot
+				// succeed.
+				class := pgErr.Code[:2]
+				if class == "22" || class == "23" {
+					slog.Error("skip record the database rejects", "partition", r.Partition, "offset", r.Offset, "id", e.ID, "code", pgErr.Code, "error", err)
+					processed = append(processed, r)
+					continue
+				}
+			}
 			return processed, fmt.Errorf("store record partition %d offset %d: %w", r.Partition, r.Offset, err)
 		}
 
