@@ -83,6 +83,14 @@ func TestProcessBatch(t *testing.T) {
 			wantErr:        true,
 		},
 		{
+			name:           "database error outside classes 22 and 23 is fatal (08006 connection_failure)",
+			recs:           recs,
+			store:          &fakeStore{inserted: true, failOnCall: 2, err: &pgconn.PgError{Code: "08006"}},
+			want:           recs[:1],
+			wantStoreCalls: 2,
+			wantErr:        true,
+		},
+		{
 			name:           "skip record the database rejects (22001 string_data_right_truncation)",
 			recs:           recs,
 			store:          &fakeStore{inserted: true, failOnCall: 2, err: &pgconn.PgError{Code: "22001"}},
