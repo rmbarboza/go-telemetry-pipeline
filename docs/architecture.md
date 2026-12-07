@@ -138,7 +138,7 @@ With no committed offset, the group starts at the earliest retained offset.
 | Value that does not decode into an `Event` | Logged at error level with partition and offset; skipped. | Committed. |
 | Event that breaks the event rules of the HTTP contract, except the `timestamp` window | Logged at error level with partition, offset and `id`; skipped. | Committed. |
 | Rejected by the database (SQLSTATE class `22` or `23`) | Logged at error level with partition, offset, `id` and SQLSTATE code; skipped. | Committed. |
-| Any other error (database unreachable, timeout, unknown) | The same record is retried with capped backoff; the consumer is blocked. | Not committed. |
+| Any other error (database unreachable, timeout, unknown) | Planned: the same record is retried with capped backoff and the consumer is blocked. Today the consumer exits with code 1 (see [Current state vs. planned](#current-state-vs-planned)). | Not committed. |
 
 The consumer does not apply the `timestamp` window: it compares the event with
 the time of receipt, so only the API checks it, and an event reprocessed after
