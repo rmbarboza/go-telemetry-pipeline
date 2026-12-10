@@ -3,6 +3,7 @@
 ## Status
 
 Accepted. Relates to ADR 0001 and ADR 0002.
+Shutdown during a retry is refined by ADR 0006.
 
 ## Context
 
