@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -62,6 +63,11 @@ func ProcessBatch(ctx context.Context, s EventStore, recs []*kgo.Record) ([]*kgo
 						break
 					}
 				}
+
+				if ctx.Err() != nil {
+					return processed, fmt.Errorf("store record partition %d offset %d: %w", r.Partition, r.Offset, err)
+				}
+
 				slog.Warn("store failed, retrying", "partition", r.Partition, "offset", r.Offset, "id", e.ID, "error", err)
 				continue
 			}

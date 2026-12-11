@@ -55,6 +55,7 @@ func TestProcessBatch(t *testing.T) {
 		name           string
 		recs           []*kgo.Record
 		store          *fakeStore
+		cancelled      bool
 		want           []*kgo.Record
 		wantStoreCalls int
 		wantErr        bool
@@ -131,11 +132,27 @@ func TestProcessBatch(t *testing.T) {
 			want:           recs,
 			wantStoreCalls: 5,
 		},
+		{
+			name:           "retry stops when the context is done",
+			recs:           recs,
+			store:          &fakeStore{inserted: true, failures: map[string]int{"01890123-4567-7890-a123-456789abcd02": 1}, err: errors.New("database unavailable")},
+			cancelled:      true,
+			want:           recs[:1],
+			wantStoreCalls: 2,
+			wantErr:        true,
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := ProcessBatch(context.Background(), tc.store, tc.recs)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			if tc.cancelled {
+				cancel()
+			}
+
+			got, err := ProcessBatch(ctx, tc.store, tc.recs)
+
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("ProcessBatch error = %v, wantErr %v", err, tc.wantErr)
 			}
