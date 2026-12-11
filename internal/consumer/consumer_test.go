@@ -13,9 +13,9 @@ import (
 
 type fakeStore struct {
 	// Set by the test: what the fake should do.
-	inserted   bool  // returned by calls that do not fail
-	err        error // returned by the failing call
-	failOnCall int   // 1-based number of the call that fails; 0 = never fails
+	inserted bool           // returned by calls that do not fail
+	err      error          // returned by the failing call
+	failures map[string]int // event ID -> how many times it fails before succeeding
 
 	// Set by the fake: what happened.
 	calls int // number of times InsertEvent was called
@@ -23,7 +23,8 @@ type fakeStore struct {
 
 func (f *fakeStore) InsertEvent(ctx context.Context, e event.Event) (bool, error) {
 	f.calls++
-	if f.calls == f.failOnCall {
+	if f.failures[e.ID] > 0 {
+		f.failures[e.ID]--
 		return false, fmt.Errorf("InsertEvent %s: %w", e.ID, f.err)
 	}
 	return f.inserted, nil
@@ -77,7 +78,7 @@ func TestProcessBatch(t *testing.T) {
 		{
 			name:           "failure on second call",
 			recs:           recs,
-			store:          &fakeStore{inserted: true, failOnCall: 2, err: errors.New("database unavailable")},
+			store:          &fakeStore{inserted: true, failures: map[string]int{"01890123-4567-7890-a123-456789abcd02": 1}, err: errors.New("database unavailable")},
 			want:           recs[:1],
 			wantStoreCalls: 2,
 			wantErr:        true,
@@ -85,7 +86,7 @@ func TestProcessBatch(t *testing.T) {
 		{
 			name:           "database error outside classes 22 and 23 is fatal (08006 connection_failure)",
 			recs:           recs,
-			store:          &fakeStore{inserted: true, failOnCall: 2, err: &pgconn.PgError{Code: "08006"}},
+			store:          &fakeStore{inserted: true, failures: map[string]int{"01890123-4567-7890-a123-456789abcd02": 1}, err: &pgconn.PgError{Code: "08006"}},
 			want:           recs[:1],
 			wantStoreCalls: 2,
 			wantErr:        true,
@@ -93,28 +94,28 @@ func TestProcessBatch(t *testing.T) {
 		{
 			name:           "skip record the database rejects (22001 string_data_right_truncation)",
 			recs:           recs,
-			store:          &fakeStore{inserted: true, failOnCall: 2, err: &pgconn.PgError{Code: "22001"}},
+			store:          &fakeStore{inserted: true, failures: map[string]int{"01890123-4567-7890-a123-456789abcd02": 1}, err: &pgconn.PgError{Code: "22001"}},
 			want:           recs,
 			wantStoreCalls: len(recs),
 		},
 		{
 			name:           "skip record the database rejects (22008 datetime_field_overflow)",
 			recs:           recs,
-			store:          &fakeStore{inserted: true, failOnCall: 2, err: &pgconn.PgError{Code: "22008"}},
+			store:          &fakeStore{inserted: true, failures: map[string]int{"01890123-4567-7890-a123-456789abcd02": 1}, err: &pgconn.PgError{Code: "22008"}},
 			want:           recs,
 			wantStoreCalls: len(recs),
 		},
 		{
 			name:           "skip record the database rejects (23502 not_null_violation)",
 			recs:           recs,
-			store:          &fakeStore{inserted: true, failOnCall: 2, err: &pgconn.PgError{Code: "23502"}},
+			store:          &fakeStore{inserted: true, failures: map[string]int{"01890123-4567-7890-a123-456789abcd02": 1}, err: &pgconn.PgError{Code: "23502"}},
 			want:           recs,
 			wantStoreCalls: len(recs),
 		},
 		{
 			name:           "skip record the database rejects (23514 check_violation)",
 			recs:           recs,
-			store:          &fakeStore{inserted: true, failOnCall: 2, err: &pgconn.PgError{Code: "23514"}},
+			store:          &fakeStore{inserted: true, failures: map[string]int{"01890123-4567-7890-a123-456789abcd02": 1}, err: &pgconn.PgError{Code: "23514"}},
 			want:           recs,
 			wantStoreCalls: len(recs),
 		},
