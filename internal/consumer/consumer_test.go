@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rmbarboza/go-telemetry-pipeline/internal/event"
@@ -175,5 +177,33 @@ func TestProcessBatch(t *testing.T) {
 				t.Fatalf("InsertEvent was called %d times, want %d", tc.store.calls, tc.wantStoreCalls)
 			}
 		})
+	}
+}
+
+// TestProcessBatchStopsDuringRetryWait checks that a context ending
+// while ProcessBatch waits to retry stops the retry at once.
+func TestProcessBatchStopsDuringRetryWait(t *testing.T) {
+	recs := []*kgo.Record{
+		{Offset: 0, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd01", "timestamp": 123, "key": "input_traffic", "value": 100}`)},
+		{Offset: 1, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd02", "timestamp": 124, "key": "input_traffic", "value": 200}`)},
+	}
+	store := &fakeStore{
+		inserted: true,
+		failures: map[string]int{"01890123-4567-7890-a123-456789abcd02": math.MaxInt},
+		err:      errors.New("database unavailable"),
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+
+	got, err := ProcessBatch(ctx, store, recs)
+	if !errors.Is(err, store.err) {
+		t.Fatalf("ProcessBatch error = %v, want it to wrap %v", err, store.err)
+	}
+	if len(got) != 1 || got[0] != recs[0] {
+		t.Fatalf("ProcessBatch returned %d records, want only offset 0", len(got))
+	}
+	if store.calls != 2 {
+		t.Fatalf("InsertEvent was called %d times, want 2", store.calls)
 	}
 }

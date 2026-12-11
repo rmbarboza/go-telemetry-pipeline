@@ -6,11 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/rmbarboza/go-telemetry-pipeline/internal/event"
 	"github.com/twmb/franz-go/pkg/kgo"
 )
+
+// retryDelay is how long ProcessBatch waits before retrying a store error.
+const retryDelay = 100 * time.Millisecond
 
 // EventStore persists events consumed from Kafka. InsertEvent reports
 // inserted == false with a nil error when the event already exists;
@@ -64,12 +68,13 @@ func ProcessBatch(ctx context.Context, s EventStore, recs []*kgo.Record) ([]*kgo
 					}
 				}
 
-				if ctx.Err() != nil {
-					return processed, fmt.Errorf("store record partition %d offset %d: %w", r.Partition, r.Offset, err)
-				}
-
 				slog.Warn("store failed, retrying", "partition", r.Partition, "offset", r.Offset, "id", e.ID, "error", err)
-				continue
+				select {
+				case <-ctx.Done():
+					return processed, fmt.Errorf("store record partition %d offset %d: %w", r.Partition, r.Offset, err)
+				case <-time.After(retryDelay):
+					continue
+				}
 			}
 			if !inserted {
 				slog.Info("event already exists, skipping", "id", e.ID)
