@@ -76,20 +76,11 @@ func TestProcessBatch(t *testing.T) {
 			wantStoreCalls: len(recs),
 		},
 		{
-			name:           "failure on second call",
+			name:           "non-database error is retried until the store accepts it",
 			recs:           recs,
-			store:          &fakeStore{inserted: true, failures: map[string]int{"01890123-4567-7890-a123-456789abcd02": 1}, err: errors.New("database unavailable")},
-			want:           recs[:1],
-			wantStoreCalls: 2,
-			wantErr:        true,
-		},
-		{
-			name:           "database error outside classes 22 and 23 is fatal (08006 connection_failure)",
-			recs:           recs,
-			store:          &fakeStore{inserted: true, failures: map[string]int{"01890123-4567-7890-a123-456789abcd02": 1}, err: &pgconn.PgError{Code: "08006"}},
-			want:           recs[:1],
-			wantStoreCalls: 2,
-			wantErr:        true,
+			store:          &fakeStore{inserted: true, failures: map[string]int{"01890123-4567-7890-a123-456789abcd02": 2}, err: errors.New("database unavailable")},
+			want:           recs,
+			wantStoreCalls: 5,
 		},
 		{
 			name:           "skip record the database rejects (22001 string_data_right_truncation)",
@@ -132,6 +123,13 @@ func TestProcessBatch(t *testing.T) {
 			store:          &fakeStore{inserted: true},
 			want:           recsWithInvalidEvent,
 			wantStoreCalls: 2,
+		},
+		{
+			name:           "transient error is retried until the store accepts it",
+			recs:           recs,
+			store:          &fakeStore{inserted: true, err: &pgconn.PgError{Code: "08006"}, failures: map[string]int{"01890123-4567-7890-a123-456789abcd02": 2}},
+			want:           recs,
+			wantStoreCalls: 5,
 		},
 	}
 
