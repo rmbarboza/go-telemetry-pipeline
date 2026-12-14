@@ -145,6 +145,7 @@ func TestProcessBatch(t *testing.T) {
 		},
 	}
 
+	b := Backoff{Initial: time.Millisecond, Max: 4 * time.Millisecond}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
@@ -153,7 +154,7 @@ func TestProcessBatch(t *testing.T) {
 				cancel()
 			}
 
-			got, err := ProcessBatch(ctx, tc.store, tc.recs)
+			got, err := ProcessBatch(ctx, tc.store, b, tc.recs)
 
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("ProcessBatch error = %v, wantErr %v", err, tc.wantErr)
@@ -196,7 +197,9 @@ func TestProcessBatchStopsDuringRetryWait(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 
-	got, err := ProcessBatch(ctx, store, recs)
+	b := Backoff{Initial: time.Second, Max: time.Second}
+
+	got, err := ProcessBatch(ctx, store, b, recs)
 	if !errors.Is(err, store.err) {
 		t.Fatalf("ProcessBatch error = %v, want it to wrap %v", err, store.err)
 	}
@@ -205,5 +208,29 @@ func TestProcessBatchStopsDuringRetryWait(t *testing.T) {
 	}
 	if store.calls != 2 {
 		t.Fatalf("InsertEvent was called %d times, want 2", store.calls)
+	}
+}
+
+func TestBackoffWait(t *testing.T) {
+	b := Backoff{Initial: time.Second, Max: 16 * time.Second}
+
+	type testCase struct {
+		failures int
+		want     time.Duration
+	}
+
+	tests := []testCase{
+		{failures: 1, want: 1 * time.Second},
+		{failures: 2, want: 2 * time.Second},
+		{failures: 5, want: 16 * time.Second},   // reaches the cap
+		{failures: 6, want: 16 * time.Second},   // would be 32s
+		{failures: 35, want: 16 * time.Second},  // 2^34 s overflows int64
+		{failures: 100, want: 16 * time.Second}, // long outage
+	}
+
+	for _, tc := range tests {
+		if got := b.Wait(tc.failures); got != tc.want {
+			t.Errorf("Wait(%d) = %v, want %v", tc.failures, got, tc.want)
+		}
 	}
 }

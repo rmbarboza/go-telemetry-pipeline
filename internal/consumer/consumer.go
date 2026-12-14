@@ -13,8 +13,22 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
-// retryDelay is how long ProcessBatch waits before retrying a store error.
-const retryDelay = 100 * time.Millisecond
+// Backoff is a simple exponential backoff with a maximum wait time.
+type Backoff struct {
+	Initial time.Duration
+	Max     time.Duration
+}
+
+// Wait returns Initial doubled failures-1 times, capped at Max.
+func (b Backoff) Wait(failures int) time.Duration {
+	shift := max(0, failures-1)
+
+	if b.Initial > b.Max>>shift {
+		return b.Max
+	}
+
+	return b.Initial << shift
+}
 
 // EventStore persists events consumed from Kafka. InsertEvent reports
 // inserted == false with a nil error when the event already exists;
@@ -28,7 +42,7 @@ type EventStore interface {
 // Records the database rejects (SQLSTATE class 22 or 23) are skipped.
 // On any other store error it returns the records processed before
 // the failing one, together with the error.
-func ProcessBatch(ctx context.Context, s EventStore, recs []*kgo.Record) ([]*kgo.Record, error) {
+func ProcessBatch(ctx context.Context, s EventStore, b Backoff, recs []*kgo.Record) ([]*kgo.Record, error) {
 	processed := make([]*kgo.Record, 0, len(recs))
 	for _, r := range recs {
 		slog.Info("event consumed",
@@ -52,6 +66,7 @@ func ProcessBatch(ctx context.Context, s EventStore, recs []*kgo.Record) ([]*kgo
 			continue
 		}
 
+		failures := 0
 		for {
 			inserted, err := s.InsertEvent(ctx, e)
 			if err != nil {
@@ -69,10 +84,11 @@ func ProcessBatch(ctx context.Context, s EventStore, recs []*kgo.Record) ([]*kgo
 				}
 
 				slog.Warn("store failed, retrying", "partition", r.Partition, "offset", r.Offset, "id", e.ID, "error", err)
+				failures++
 				select {
 				case <-ctx.Done():
 					return processed, fmt.Errorf("store record partition %d offset %d: %w", r.Partition, r.Offset, err)
-				case <-time.After(retryDelay):
+				case <-time.After(b.Wait(failures)):
 					continue
 				}
 			}
