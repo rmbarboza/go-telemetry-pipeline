@@ -107,7 +107,6 @@ func ProcessBatch(ctx context.Context, s EventStore, b Backoff, recs []*kgo.Reco
 			processed = append(processed, r)
 			break
 		}
-
 	}
 	return processed, nil
 }
