@@ -29,6 +29,10 @@ const (
 	// storeRetryMax.
 	storeRetryInitial = 1 * time.Second
 	storeRetryMax     = 16 * time.Second
+	// shutdownGrace bounds how long the current batch keeps retrying after
+	// a shutdown signal (ADR 0006). shutdownGrace + commitTimeout must fit
+	// within the stop timeout of the environment (10 s by default in Docker).
+	shutdownGrace = 4 * time.Second
 )
 
 func run() error {
@@ -61,6 +65,14 @@ func run() error {
 	ctxConsume, consumerCancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer consumerCancel()
 
+	ctxBatch, cancelBatch := context.WithCancel(context.Background())
+	defer cancelBatch()
+	go func() {
+		<-ctxConsume.Done()
+		time.Sleep(shutdownGrace)
+		cancelBatch()
+	}()
+
 	b := consumer.Backoff{Initial: storeRetryInitial, Max: storeRetryMax}
 	for {
 		fetches := client.PollFetches(ctxConsume)
@@ -73,7 +85,7 @@ func run() error {
 			slog.Error("fetch failed", "topic", t, "partition", p, "error", err)
 		})
 
-		recs, errProcess := consumer.ProcessBatch(context.Background(), eventStore, b, fetches.Records())
+		recs, errProcess := consumer.ProcessBatch(ctxBatch, eventStore, b, fetches.Records())
 
 		var errCommit error
 		if len(recs) > 0 {
