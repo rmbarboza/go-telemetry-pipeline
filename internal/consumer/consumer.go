@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -85,10 +86,14 @@ func ProcessBatch(ctx context.Context, s EventStore, b Backoff, recs []*kgo.Reco
 
 				slog.Warn("store failed, retrying", "partition", r.Partition, "offset", r.Offset, "id", e.ID, "error", err)
 				failures++
+				wait := b.Wait(failures)
+				if half := wait / 2; half > 0 {
+					wait = half + rand.N(half) // spread retries across consumers
+				}
 				select {
 				case <-ctx.Done():
 					return processed, fmt.Errorf("store record partition %d offset %d: %w", r.Partition, r.Offset, err)
-				case <-time.After(b.Wait(failures)):
+				case <-time.After(wait):
 					continue
 				}
 			}

@@ -234,3 +234,29 @@ func TestBackoffWait(t *testing.T) {
 		}
 	}
 }
+
+func TestProcessBatchZeroBackoff(t *testing.T) {
+	recs := []*kgo.Record{
+		{Offset: 0, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd01", "timestamp": 123, "key": "input_traffic", "value": 100}`)},
+	}
+	store := &fakeStore{
+		inserted: true,
+		failures: map[string]int{"01890123-4567-7890-a123-456789abcd01": 2},
+		err:      errors.New("database unavailable"),
+	}
+
+	ctx := context.Background()
+
+	b := Backoff{}
+
+	got, err := ProcessBatch(ctx, store, b, recs)
+	if err != nil {
+		t.Fatalf("ProcessBatch error = %v, want nil", err)
+	}
+	if len(got) != 1 || got[0] != recs[0] {
+		t.Fatalf("ProcessBatch returned %d records, want only offset 0", len(got))
+	}
+	if store.calls != 3 {
+		t.Fatalf("InsertEvent was called %d times, want 3", store.calls)
+	}
+}
