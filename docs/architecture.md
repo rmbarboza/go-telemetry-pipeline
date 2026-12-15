@@ -121,11 +121,18 @@ With no committed offset, the group starts at the earliest retained offset.
 
 - Auto-commit is disabled. After each poll the consumer processes the records
   in order and commits, once per batch, the offsets of the records it stored
-  or skipped. Processing stops at the first record that is neither.
+  or skipped. A record that fails with a transient store error blocks the
+  batch while it is retried (see [Record outcomes](#record-outcomes)).
 - A rebalance waits until the current batch is committed, so partitions are
   never handed over with uncommitted work.
-- On `SIGINT` or `SIGTERM` the consumer stops polling, finishes the current
-  batch and commits it with its own deadline (5 s), independent of the signal.
+- On `SIGINT` or `SIGTERM` the consumer stops polling and the current batch
+  keeps running, retries included, for a grace period (4 s). If the batch
+  finishes, the consumer commits it with its own deadline (5 s) and exits
+  with code 0. If the grace period ends first, the consumer stops retrying,
+  commits the records before the failing one and exits with code 1; the
+  failing record is read again after a restart (ADR 0006).
+- A shutdown takes at most the grace period plus the commit deadline (9 s),
+  within the default stop timeout of Docker (10 s).
 - A crash before the commit reprocesses the batch; duplicates are removed by
   `id`.
 
@@ -138,7 +145,13 @@ With no committed offset, the group starts at the earliest retained offset.
 | Value that does not decode into an `Event` | Logged at error level with partition and offset; skipped. | Committed. |
 | Event that breaks the event rules of the HTTP contract, except the `timestamp` window | Logged at error level with partition, offset and `id`; skipped. | Committed. |
 | Rejected by the database (SQLSTATE class `22` or `23`) | Logged at error level with partition, offset, `id` and SQLSTATE code; skipped. | Committed. |
-| Any other error (database unreachable, timeout, unknown) | Planned: the same record is retried with capped backoff and the consumer is blocked; after a shutdown signal, retries stop at the end of a grace period (ADR 0006). Today the consumer exits with code 1 (see [Current state vs. planned](#current-state-vs-planned)). | Not committed. |
+| Any other error (database unreachable, timeout, unknown) | Logged at warning level and retried on the same record, blocking the consumer. The wait starts at 1 s and doubles up to 16 s; each wait is half of that value plus a random share of the other half, so consumers that lose the database together do not retry in step. After a shutdown signal, retries stop at the end of the grace period (see [Batches and offsets](#batches-and-offsets)). | Committed once stored; not committed if the grace period ends first. |
+
+Class `23` is permanent only because every constraint on `event` is checked
+within the row itself (`NOT NULL`, `CHECK`, column length). A foreign key
+would change this: `23503` can depend on the order in which events arrive,
+so it would have to be retried. Serialization failures and deadlocks
+(class `40`) are transient and follow the retry path.
 
 The consumer does not apply the `timestamp` window: it compares the event with
 the time of receipt, so only the API checks it, and an event reprocessed after
@@ -173,7 +186,7 @@ One table, `event`, defined in
 |---|---|---|
 | HTTP API | `POST /metrics` validates every ADR 0002 rule, publishes to Kafka and returns `202`, `400`, `405` or `503` with `Retry-After`. Server timeouts as above. Graceful shutdown in `cmd/telemetry`. | Request body size limit (`http.MaxBytesReader`). |
 | Kafka | Idempotent producer (`franz-go`, `acks=all`) publishing to topic `events` with a `nil` record key. Local single broker with replication factor 1 and `min.insync.replicas=1`, which deviates from ADR 0001. | Three-broker cluster matching ADR 0001. |
-| Consumer | `cmd/consumer` with the batch, offset, rebalance and shutdown behaviour above. Inserts new events and skips duplicates, records that do not decode, events that break the event rules and records the database rejects (SQLSTATE class `22` or `23`), as in [Record outcomes](#record-outcomes). Any other database error is fatal: the consumer commits the records processed before the failing one and exits with code 1. | Retry with capped backoff for database errors outside classes `22` and `23`, bounded by a grace period after a shutdown signal (ADR 0006) (Weeks 7–8). |
+| Consumer | `cmd/consumer` with the batch, offset, rebalance and shutdown behaviour above. Inserts new events and skips duplicates, records that do not decode, events that break the event rules and records the database rejects (SQLSTATE class `22` or `23`), as in [Record outcomes](#record-outcomes). Any other database error is retried with capped backoff and jitter, bounded by a grace period after a shutdown signal (ADR 0006). | Broker, group and backoff from the environment, validated at startup. Dead-letter topic (Week 8). |
 | PostgreSQL | `Store.InsertEvent` with integration tests, called by `cmd/consumer`. Schema applied manually from `migrations/`. | Migration tool (Week 11). |
 | Operations | Local `go run`. CI runs `gofmt`, `go vet` and `go test -race` on pull requests and on pushes to `main`; integration tests are skipped there (no database). | PostgreSQL in CI, Docker Compose, metrics, logs and traces (Weeks 9–11). |
 

@@ -24,6 +24,15 @@ const (
 	// commitTimeout bounds each offset commit, including the one made
 	// after a shutdown signal.
 	commitTimeout = 5 * time.Second
+	// storeRetryInitial and storeRetryMax bound the wait between retries
+	// of a store error: it starts at storeRetryInitial and doubles up to
+	// storeRetryMax.
+	storeRetryInitial = 1 * time.Second
+	storeRetryMax     = 16 * time.Second
+	// shutdownGrace bounds how long the current batch keeps retrying after
+	// a shutdown signal (ADR 0006). shutdownGrace + commitTimeout must fit
+	// within the stop timeout of the environment (10 s by default in Docker).
+	shutdownGrace = 4 * time.Second
 )
 
 func run() error {
@@ -56,6 +65,15 @@ func run() error {
 	ctxConsume, consumerCancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer consumerCancel()
 
+	ctxBatch, cancelBatch := context.WithCancel(context.Background())
+	defer cancelBatch()
+	go func() {
+		<-ctxConsume.Done()
+		time.Sleep(shutdownGrace)
+		cancelBatch()
+	}()
+
+	b := consumer.Backoff{Initial: storeRetryInitial, Max: storeRetryMax}
 	for {
 		fetches := client.PollFetches(ctxConsume)
 		if err := fetches.Err0(); errors.Is(err, context.Canceled) || errors.Is(err, kgo.ErrClientClosed) {
@@ -67,7 +85,7 @@ func run() error {
 			slog.Error("fetch failed", "topic", t, "partition", p, "error", err)
 		})
 
-		recs, errProcess := consumer.ProcessBatch(context.Background(), eventStore, fetches.Records())
+		recs, errProcess := consumer.ProcessBatch(ctxBatch, eventStore, b, fetches.Records())
 
 		var errCommit error
 		if len(recs) > 0 {
