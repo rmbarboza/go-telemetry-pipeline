@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math/rand/v2"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
@@ -109,4 +110,53 @@ func ProcessBatch(ctx context.Context, s EventStore, b Backoff, recs []*kgo.Reco
 		}
 	}
 	return processed, nil
+}
+
+// ProcessPartitions groups recs by topic and partition and runs
+// ProcessBatch for each partition in its own goroutine, so a partition
+// stuck retrying the store does not hold back the others. Records of the
+// same partition are handled in order. It returns, for each partition,
+// the records ProcessBatch returned, so the caller commits only those;
+// records of different partitions come back in no particular order.
+// The error joins the errors of the partitions that stopped early.
+func ProcessPartitions(ctx context.Context, s EventStore, b Backoff, recs []*kgo.Record) ([]*kgo.Record, error) {
+	type partitionKey struct {
+		topic     string
+		partition int32
+	}
+	partitions := make(map[partitionKey][]*kgo.Record)
+	for _, r := range recs {
+		key := partitionKey{topic: r.Topic, partition: r.Partition}
+		partitions[key] = append(partitions[key], r)
+	}
+
+	type result struct {
+		recs []*kgo.Record
+		err  error
+	}
+	results := make([]result, len(partitions))
+
+	var wg sync.WaitGroup
+	i := 0
+	for _, group := range partitions {
+		slot := i // declared in the loop body: each closure gets its own copy
+		wg.Go(func() {
+			prefix, err := ProcessBatch(ctx, s, b, group)
+			results[slot] = result{recs: prefix, err: err}
+		})
+		i++
+	}
+
+	wg.Wait()
+
+	var processed []*kgo.Record
+	var errs []error
+	for _, r := range results {
+		processed = append(processed, r.recs...)
+		if r.err != nil {
+			errs = append(errs, r.err)
+		}
+	}
+
+	return processed, errors.Join(errs...)
 }
