@@ -85,7 +85,7 @@ func run() error {
 			slog.Error("fetch failed", "topic", t, "partition", p, "error", err)
 		})
 
-		recs, errProcess := consumer.ProcessBatch(ctxBatch, eventStore, b, fetches.Records())
+		recs, errProcess := consumer.ProcessPartitions(ctxBatch, eventStore, b, fetches.Records())
 
 		var errCommit error
 		if len(recs) > 0 {

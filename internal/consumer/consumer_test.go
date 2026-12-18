@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,6 +16,8 @@ import (
 )
 
 type fakeStore struct {
+	mu sync.Mutex // guards failures and calls: InsertEvent may be called concurrently
+
 	// Set by the test: what the fake should do.
 	inserted bool           // returned by calls that do not fail
 	err      error          // returned by the failing call
@@ -24,6 +28,9 @@ type fakeStore struct {
 }
 
 func (f *fakeStore) InsertEvent(ctx context.Context, e event.Event) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
 	f.calls++
 	if f.failures[e.ID] > 0 {
 		f.failures[e.ID]--
@@ -258,5 +265,47 @@ func TestProcessBatchZeroBackoff(t *testing.T) {
 	}
 	if store.calls != 3 {
 		t.Fatalf("InsertEvent was called %d times, want 3", store.calls)
+	}
+}
+
+// TestProcessPartitionsDoesNotBlockOtherPartitions checks that a store
+// failing on one partition does not keep the other partitions from
+// being processed.
+func TestProcessPartitionsDoesNotBlockOtherPartitions(t *testing.T) {
+	recs := []*kgo.Record{
+		{Partition: 0, Offset: 0, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd01", "timestamp": 123, "key": "input_traffic", "value": 100}`)},
+		{Partition: 0, Offset: 1, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd02", "timestamp": 124, "key": "input_traffic", "value": 200}`)},
+		{Partition: 1, Offset: 0, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd03", "timestamp": 125, "key": "input_traffic", "value": 300}`)},
+		{Partition: 1, Offset: 1, Value: []byte(`{"id": "01890123-4567-7890-a123-456789abcd04", "timestamp": 126, "key": "input_traffic", "value": 400}`)},
+	}
+	store := &fakeStore{
+		inserted: true,
+		failures: map[string]int{
+			"01890123-4567-7890-a123-456789abcd01": 1,           // fails once, then succeeds
+			"01890123-4567-7890-a123-456789abcd02": math.MaxInt, // never succeeds
+			"01890123-4567-7890-a123-456789abcd03": 1,
+			"01890123-4567-7890-a123-456789abcd04": math.MaxInt,
+		},
+		err: errors.New("database unavailable"),
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+
+	b := Backoff{Initial: time.Millisecond, Max: 4 * time.Millisecond}
+
+	got, err := ProcessPartitions(ctx, store, b, recs)
+	if !errors.Is(err, store.err) {
+		t.Fatalf("ProcessPartitions error = %v, want it to wrap %v", err, store.err)
+	}
+
+	want := []*kgo.Record{recs[0], recs[2]}
+	if len(got) != len(want) {
+		t.Fatalf("ProcessPartitions returned %d records, want %d", len(got), len(want))
+	}
+	for _, r := range want {
+		if !slices.Contains(got, r) {
+			t.Errorf("partition %d offset %d was not returned", r.Partition, r.Offset)
+		}
 	}
 }
