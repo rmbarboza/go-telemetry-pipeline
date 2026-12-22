@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed. Refines ADR 0004 and ADR 0005.
+Accepted. Refines ADR 0004 and ADR 0005.
 
 ## Context
 
