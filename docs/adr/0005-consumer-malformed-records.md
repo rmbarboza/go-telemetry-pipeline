@@ -3,6 +3,7 @@
 ## Status
 
 Accepted. Relates to ADR 0002 and ADR 0004.
+Skipped records are refined by ADR 0007.
 
 ## Context
 

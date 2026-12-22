@@ -161,16 +161,20 @@ The consumer does not apply the `timestamp` window: it compares the event with
 the time of receipt, so only the API checks it, and an event reprocessed after
 a long lag is still stored.
 
-Skipped records are lost until a dead-letter topic exists. The API only
-publishes events that pass its validation, so a skipped record means another
-producer wrote to the topic, or the API and the database disagree on a rule.
+Today skipped records are lost. Planned: each one is published to the
+dead-letter topic `events-dlq` before its offset is committed (ADR 0007).
+The API only publishes events that pass its validation, so a skipped record
+means another producer wrote to the topic, or the API and the database
+disagree on a rule.
+
 While the consumer is blocked, lag grows and the API keeps returning `202`;
 `retention.ms` bounds how long the database can be down without losing
 events.
 
 See [ADR 0004](adr/0004-consumer-offset-commits-and-errors.md),
-[ADR 0005](adr/0005-consumer-malformed-records.md) and
-[ADR 0006](adr/0006-consumer-shutdown-during-retry.md).
+[ADR 0005](adr/0005-consumer-malformed-records.md),
+[ADR 0006](adr/0006-consumer-shutdown-during-retry.md) and
+[ADR 0007](adr/0007-consumer-dead-letter-topic.md).
 
 ## Data model
 
@@ -190,7 +194,7 @@ One table, `event`, defined in
 |---|---|---|
 | HTTP API | `POST /metrics` validates every ADR 0002 rule, publishes to Kafka and returns `202`, `400`, `405` or `503` with `Retry-After`. Server timeouts as above. Graceful shutdown in `cmd/telemetry`. | Request body size limit (`http.MaxBytesReader`). |
 | Kafka | Idempotent producer (`franz-go`, `acks=all`) publishing to topic `events` with a `nil` record key. Local single broker with replication factor 1 and `min.insync.replicas=1`, which deviates from ADR 0001. | Three-broker cluster matching ADR 0001. |
-| Consumer | `cmd/consumer` with the batch, offset, rebalance and shutdown behaviour above; the partitions of a batch are processed concurrently, one goroutine each. Inserts new events and skips duplicates, records that do not decode, events that break the event rules and records the database rejects (SQLSTATE class `22` or `23`), as in [Record outcomes](#record-outcomes). Any other database error is retried with capped backoff and jitter, bounded by a grace period after a shutdown signal (ADR 0006). | Broker, group and backoff from the environment, validated at startup. Dead-letter topic (Week 8). |
+| Consumer | `cmd/consumer` with the batch, offset, rebalance and shutdown behaviour above; the partitions of a batch are processed concurrently, one goroutine each. Inserts new events and skips duplicates, records that do not decode, events that break the event rules and records the database rejects (SQLSTATE class `22` or `23`), as in [Record outcomes](#record-outcomes). Any other database error is retried with capped backoff and jitter, bounded by a grace period after a shutdown signal (ADR 0006). | Broker, group and backoff from the environment, validated at startup. Dead-letter topic `events-dlq` for skipped records (ADR 0007) (Week 8). |
 | PostgreSQL | `Store.InsertEvent` with integration tests, called by `cmd/consumer`. Schema applied manually from `migrations/`. | Migration tool (Week 11). |
 | Operations | Local `go run`. CI runs `gofmt`, `go vet` and `go test -race` on pull requests and on pushes to `main`; integration tests are skipped there (no database). | PostgreSQL in CI, Docker Compose, metrics, logs and traces (Weeks 9–11). |
 
@@ -204,8 +208,8 @@ Decisions:
 - [ADR 0004 — Consumer offset commits and error handling](adr/0004-consumer-offset-commits-and-errors.md)
 - [ADR 0005 — Consumer handling of malformed records](adr/0005-consumer-malformed-records.md)
 - [ADR 0006 — Consumer shutdown during a retry](adr/0006-consumer-shutdown-during-retry.md)
+- [ADR 0007 — Consumer dead-letter topic](adr/0007-consumer-dead-letter-topic.md)
 
 Open questions:
 
-- Dead-letter topic for skipped records (Week 8).
 - Textual events (such as syslog) as a future extension of the contract.
